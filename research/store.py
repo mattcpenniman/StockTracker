@@ -41,6 +41,11 @@ def atomic(path, data):
     os.replace(f.name, path)
 
 
+def require_private(root):
+    if root.is_symlink() or not root.is_dir() or root.stat().st_mode & 0o077:
+        raise ValueError("private directories required")
+
+
 def verify(root, version):
     if not re.fullmatch("[a-f0-9]{64}", version):
         raise ValueError("invalid version")
@@ -76,8 +81,14 @@ def activate(root, version):
 
 
 def publish(root, records, metadata):
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        version = _stage(root, Path(work) / "generation", records, metadata)
+    activate(root, version)
+    return version
+
+
+def _stage(root, staging, records, metadata):
     files = {}
-    staging = Path(tempfile.mkdtemp(dir=root))
     for record in records:
         ticker = symbol(record["symbol"])
         data = encode(record)
@@ -93,24 +104,27 @@ def publish(root, records, metadata):
     atomic(staging / "manifest.json", manifest)
     if not (root / version).exists():
         staging.rename(root / version)
-    activate(root, version)
     return version
 
 
 def replicate(source, destination, version):
     """One local pin, no network, no pruning. Single writer on trusted filesystems."""
     for root in (source, destination):
-        if root.is_symlink() or not root.is_dir() or root.stat().st_mode & 0o077:
-            raise ValueError("private directories required")
-    if source.samefile(destination):
+        require_private(root)
+    if (
+        source.samefile(destination)
+        or source.resolve() in destination.resolve().parents
+        or destination.resolve() in source.resolve().parents
+    ):
         raise ValueError("distinct roots required")
     verify(source, version)
     if not (destination / version).exists():
-        temp = Path(tempfile.mkdtemp(dir=destination))
-        folder = temp / version
-        for path in (source / version).iterdir():
-            atomic(folder / path.name, path.read_bytes())
-        verify(temp, version)
-        folder.rename(destination / version)
+        with tempfile.TemporaryDirectory(dir=destination) as work:
+            temp = Path(work)
+            folder = temp / version
+            for path in (source / version).iterdir():
+                atomic(folder / path.name, path.read_bytes())
+            verify(temp, version)
+            folder.rename(destination / version)
     activate(destination, version)
     return version

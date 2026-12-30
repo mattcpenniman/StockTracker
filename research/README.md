@@ -27,7 +27,7 @@ Inputs are normalized accession envelopes, not raw HTML/XML. `sec.mappings` must
 For mounted local copies use existing private roots and an independently communicated pin, never an untrusted CURRENT:
 
 ```
-python -c 'from pathlib import Path; from research.store import replicate; import sys; print(replicate(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]))' "$DAILY" "$COPY" "$PIN"
+python -m research replicate "$PIN" --root "$DAILY" --destination "$COPY"
 ```
 
 This verifies both sides, rejects symlinks and extra files, and activates only the pinned generation. Trusted single-writer directories only. No remote transfer, scheduling or pruning.
@@ -51,3 +51,7 @@ stock-prices dataset-verify "$DATASET_ID" --dataset-root "$DATASETS"
 ```
 
 Use actual snapshot date or replace snapshot option with --membership-file for dated history. Record digest, coverage, quarantine and every bias label. Compare independently fetched rows before claiming parity. No holdouts, training or promotion.
+
+## Offline release drill
+
+Run `python -m unittest discover -s tests -p test_research_deploy.py -v` from the checkout (temporary roots only). Tests 600 symbols × 200 synthetic sessions, retry, correction, replica rollback and corrupt destination refusal. For separate hosts use an independently authenticated pin and a private incoming root containing only the transferred digest directory; substitute that root for `$DAILY` in `replicate`. Roots must not overlap. Replicate activates immediately after verification. Verify the intended coverage and session before invoking it. Never use the archive root as a daily destination.

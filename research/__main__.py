@@ -4,18 +4,28 @@ from pathlib import Path
 
 from .archive import inventory, resume
 from .daily import build
-from .store import activate, verify
+from .store import activate, replicate, require_private, verify
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
-    "operation", choices=("inventory", "resume", "daily", "verify", "activate")
+    "operation",
+    choices=("inventory", "resume", "daily", "verify", "activate", "replicate"),
 )
 parser.add_argument("input", help="JSON filename or pinned generation digest")
 parser.add_argument("--root", type=Path)
+parser.add_argument("--destination", type=Path, help="private local replica root")
 a = parser.parse_args()
 if a.operation != "inventory" and not (a.root and a.root.is_dir()):
     parser.error("existing private --root required")
-if a.operation in ("verify", "activate"):
+if a.operation != "inventory":
+    require_private(a.root)
+if a.operation == "replicate":
+    if not a.destination:
+        parser.error("replicate requires --destination")
+    result = dict(version=replicate(a.root, a.destination, a.input))
+elif a.destination:
+    parser.error("--destination only applies to replicate")
+elif a.operation in ("verify", "activate"):
     result = (verify if a.operation == "verify" else activate)(a.root, a.input)
 else:
     path = Path(a.input)
