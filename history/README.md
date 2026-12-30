@@ -65,3 +65,24 @@ unknown, do not use as proof of knowledge at cutoff. Calendar snapshot is
 Harness 682d994c ExchangeCalendar.sessions 2016–2030 (date, UTC close hour,
 2026+ projected); regenerate from close_time on changes or before expiry.
 Rollback by reverting clients to shared_daily.py; stop raw job, retain files.
+
+## Approved host jobs (Dec 30)
+
+The appended user cron entries are recorded in cron-80 (UTC host) and cron-79
+(Eastern host). Remove only those lines to disable. On .80 the raw run starts
+at 16:16 Eastern including DST, before the 16:22 mirror. It atomically replaces
+`~/market-history/coverage.json` after a successful full-universe SIP run with
+fresh latest context. Check `ok`, `latest_session` and `refreshed_at` before
+use: a failed job leaves the prior report. `ok` is run success, not complete
+coverage. See `sessions[date].unavailable` and `.omitted` for exceptions.
+
+At 22:00 UTC weekdays `bash ~/market-history/adjusted.sh` runs the job in the
+existing app container using transient worker files (no restart), with host
+lock and `adjusted.json` per-symbol report. Do not wrap container Python in
+sh: it can discard hyphenated environment names. Review `adjusted.log` and
+report freshness and check for errors/missing timestamps. Repeat with the same
+`--first` for catch-up verification. At 23:30 Eastern .79 runs recovery-2864.sh
+from ~/backups/market-history. Require a fresh dated directory with VERIFIED,
+check SHA256SUMS there and monitor disk: no expiry. Includes history.sqlite
+and sp500.txt as well as bridge, cold files and PostgreSQL. Scratch verification
+compares source counts after restore; concurrent ingestion may require a rerun.
