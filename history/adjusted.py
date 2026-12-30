@@ -7,6 +7,31 @@ from datetime import UTC, datetime, timedelta
 from .history_api import AVAILABLE, instant, stamp
 
 
+def already_checked(app, symbol, start, days, now):
+    # Daily receipts stop at the prior UTC midnight, before NY stamps.
+    # Skip only a complete matching generation checked after the latest close.
+    with app._get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            """SELECT count(distinct b.bar_time) FROM stock_bars b
+            JOIN symbol_metadata m ON m.id=b.symbol_id
+            JOIN market_data_basis a ON a.symbol_id=m.id
+            JOIN market_data_coverage c ON c.symbol_id=m.id
+            WHERE m.symbol=%s AND b.timeframe='1Day' AND c.timeframe='1Day'
+            AND a.source=%s AND c.adjustment_mode='split' AND a.revision=c.adjustment_revision
+            AND a.checked_at BETWEEN %s AND %s AND c.window_start<=%s
+            AND b.bar_time=ANY(%s)""",
+            (
+                symbol,
+                app.ALPACA_DATA_BASE_URL,
+                AVAILABLE[days[-1]],
+                now,
+                start,
+                [instant(stamp(d)) for d in days],
+            ),
+        )
+        return cur.fetchone()[0] == len(days)
+
+
 def repair(app, first, now):
     if (
         app.ALPACA_BAR_ADJUSTMENT != "split"
@@ -23,6 +48,9 @@ def repair(app, first, now):
     results = {}
     for symbol in symbols:
         try:
+            if already_checked(app, symbol, start, days, now):
+                results[symbol] = {"windows": 0, "missing": []}
+                continue
             result = app._prepare_daily_coverage(symbol, start, end)
             with app._get_conn() as conn, conn.cursor() as cur:
                 cur.execute(
