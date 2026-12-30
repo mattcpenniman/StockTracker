@@ -49,6 +49,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     import app
 
+    app._alpaca_headers()
+
     now = datetime.now(UTC)
     results = repair(
         app, args.first or [d for d, t in AVAILABLE.items() if t <= now][-60], now

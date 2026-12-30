@@ -1,0 +1,1 @@
+30 23 * * * cd "$HOME/backups/market-history" && flock -n backup.lock bash recovery-2864.sh >>backup.log 2>&1

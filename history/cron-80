@@ -1,0 +1,2 @@
+16 20,21 * * * test "$(TZ=America/New_York date +\%H)" = 16 && cd "$HOME/market-history" && ALPACA_PAPER=true python3 collect.py >/dev/null 2>>raw.log
+0 22 * * 1-5 cd "$HOME/market-history" && ALPACA_PAPER=true bash adjusted.sh 2>>adjusted.log

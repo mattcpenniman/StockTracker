@@ -166,7 +166,25 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         db = sqlite3.connect(ROOT / "history.sqlite")
         report = run(db, args.feed, symbols, days, args.full or now.weekday() == 5)
-        print(json.dumps(dict(feed=args.feed, symbols=symbols, sessions=report)))
+        payload = json.dumps(
+            dict(
+                feed=args.feed,
+                symbols=symbols,
+                sessions=report,
+                ok=True,
+                latest_session=days[-1],
+                refreshed_at=datetime.now(UTC).isoformat(),
+            )
+        )
+        if args.feed == "sip" and not args.context_only:
+            if not report[days[-1]]["stored"] or set(report[days[-1]]["omitted"]) & set(
+                CONTEXT
+            ):
+                raise RuntimeError("latest context not refreshed")
+            tmp = ROOT / "coverage.json.tmp"
+            tmp.write_text(payload + "\n")
+            tmp.replace(ROOT / "coverage.json")
+        print(payload)
 
 
 if __name__ == "__main__":
