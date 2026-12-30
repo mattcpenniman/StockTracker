@@ -1,27 +1,58 @@
 """Point-in-time reduction of accession-scoped SEC receipts."""
 
 import html
+import http.client
 import re
+import threading
 import time
 from datetime import date, datetime, timezone
+from urllib.parse import urlsplit
 
 from .store import encode, sha, utc
+
+
+def _https(url, headers, timeout, limit):
+    target = urlsplit(url)
+    conn = http.client.HTTPSConnection(target.hostname, timeout=timeout)
+    try:
+        conn.request("GET", target.path, headers=headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            return response.status, b""
+        if response.getheader("Content-Encoding", "identity") != "identity":
+            raise ValueError("compressed SEC response")
+        length = response.getheader("Content-Length")
+        if length is not None and not 0 <= int(length) <= limit:
+            raise ValueError("SEC length limit")
+        body = response.read(limit + 1)
+        if len(body) > limit or (length is not None and len(body) != int(length)):
+            raise ValueError("invalid SEC length")
+        return response.status, body
+    finally:
+        conn.close()
 
 
 class Client:
     """One serialized worker. Transport must disable redirects and cap response bytes."""
 
-    def __init__(self, agent, transport, sleep=time.sleep):
+    def __init__(self, agent, transport=_https, sleep=time.sleep):
         if (
-            not re.fullmatch(r".+ [^\s@]+@[^\s@]+", agent)
+            not re.fullmatch(
+                r"[ -~]{1,120} [A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", agent
+            )
             or "\n" in agent
             or "\r" in agent
         ):
             raise ValueError("identified agent required")
         self.agent, self.transport, self.sleep = agent, transport, sleep
         self.cache = {}
+        self.lock = threading.Lock()
 
     def fetch(self, url, refresh=False):
+        with self.lock:
+            return self._fetch(url, refresh)
+
+    def _fetch(self, url, refresh):
         if (
             not re.fullmatch(r"https://(data|www)\.sec\.gov/[A-Za-z0-9_/.-]+", url)
             or ".." in url
@@ -30,10 +61,15 @@ class Client:
         if refresh or url not in self.cache:
             for delay in (0.25, 2, 4):
                 self.sleep(delay)
-                status, body = self.transport(
-                    url, {"User-Agent": self.agent}, 10, 16 * 1024**2
-                )
+                try:
+                    status, body = self.transport(
+                        url, {"User-Agent": self.agent}, 10, 16 * 1024**2
+                    )
+                except (TimeoutError, ConnectionError, http.client.IncompleteRead):
+                    continue
                 if status == 200 and len(body) <= 16 * 1024**2:
+                    if url not in self.cache and len(self.cache) >= 8:
+                        self.cache.pop(next(iter(self.cache)))
                     self.cache[url] = (
                         body,
                         sha(body),
@@ -218,6 +254,9 @@ def evidence(ticker, source, cutoff):
                 "cik",
             )
         }
+        for key in ("facts_hash", "filing_observed_at", "facts_observed_at"):
+            if key in d:
+                meta[key] = d[key]
         meta["revision"] = sha(encode(d))
         if form in ("4", "4/A"):
             if form == "4/A":

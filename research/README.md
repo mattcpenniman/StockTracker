@@ -1,6 +1,6 @@
 # Private research v1 (Python 3.11+)
 
-Offline only. No listener, scheduling, account access, or hot SQLite/adjusted PostgreSQL writes. Use separate existing mode-0700 roots outside the checkout, a single writer, trusted local inputs, umask 077. At most 600 symbols, 128 MiB CLI input, 16 MiB per symbol output. Examples of normalized input fields: `tests/test_research.py`.
+CLI offline only. No listener, scheduling, account access, or hot SQLite/adjusted PostgreSQL writes. Use separate existing mode-0700 roots outside the checkout, a single writer, trusted local inputs, umask 077. At most 600 symbols, 128 MiB CLI input, 16 MiB per symbol output. Examples of normalized input fields: `tests/test_research.py`.
 
 ```
 python -m research inventory raw.json
@@ -20,7 +20,17 @@ Supply `session`, UTC `cutoff` and `symbols` keyed by ticker, including SPY and 
 
 ## SEC
 
-Inputs are normalized accession envelopes, not raw HTML/XML. `sec.mappings` must supply verified ticker/CIK date ranges with first observations. `documents` require issuer cik, accession, form, accepted_at, observed_at (first receipt, never earlier than the actual collection), source_hash (original bytes SHA256). Both times must pass cutoff. Keep retrospective downloads separate from contemporaneous evidence. Source hashes and mapping verification are upstream attestations. Client accepts an injected bounded HTTPS transport (URL, headers, timeout seconds, byte cap → status, bytes), no redirects; serialized ≤4/s, per-process cache, explicit refresh and bounded retry. No network transport wired here.
+Inputs are normalized accession envelopes, not raw HTML/XML. `sec.mappings` must supply verified ticker/CIK date ranges with first observations. `documents` require issuer cik, accession, form, accepted_at, observed_at (first receipt, never earlier than the actual collection), source_hash (original bytes SHA256). Both times must pass cutoff. Keep retrospective downloads separate from contemporaneous evidence. Source hashes and mapping verification are upstream attestations. Client accepts an injected bounded HTTPS transport (URL, headers, timeout seconds, byte cap → status, bytes), no redirects; serialized ≤4/s, per-process cache, explicit refresh and bounded retry. The default `research.sec.Client("Organization contact@example.org")` uses direct TLS GET only to data.sec.gov or www.sec.gov. Supply real operator identification only for an independently authorized collection. No redirects, compressed bodies or credentials; 16 MiB per receipt, 10s socket timeout (not a total deadline), three attempts, eight-entry memory cache. Use one shared client: no distributed throttling. No collection in the CLI.
+
+`research.edgar.document(meta, receipt, facts=optional_company_facts_receipt)` returns a normalized documents entry. Receipts are (UTF-8 bytes, pinned SHA256, ISO first observation) from archives or Client.fetch. Retain original receipts independently. Supply verified accession/form/cik/accepted_at, plus fy/fp/end for Company Facts or replaces for 4/A. Filing HTML section extraction uses block/Item heading heuristics, not a full inline XBRL parser. Review empty, duplicate or ambiguous sections and tables of contents before use. Facts filter on issuer, accession and supported US GAAP tags; combined documents use the later receipt time. Form 4 uses standalone ownership XML, rejects DTDs and requires transaction rows; no SGML extraction, holdings-only reports or automatic amendment linkage.
+
+For mounted local copies use existing private roots and an independently communicated pin, never an untrusted CURRENT:
+
+```
+python -c 'from pathlib import Path; from research.store import replicate; import sys; print(replicate(Path(sys.argv[1]),Path(sys.argv[2]),sys.argv[3]))' "$DAILY" "$COPY" "$PIN"
+```
+
+This verifies both sides, rejects symlinks and extra files, and activates only the pinned generation. Trusted single-writer directories only. No remote transfer, scheduling or pruning.
 
 10-K/Q and /A: supply fy, fp, end and accession-specific facts (taxonomy, concept, unit, start for durations, end, val). See TAGS for US GAAP precedence. Annual 350–380 or quarterly 80–100 days only, no cumulative YTD subtraction. USD unless diluted EPS USD/shares or instant shares; cash and noncurrent long-term debt are instants, not total debt. Signed income and operating cash flow; subtract positive capex outlay for FCF, net margin = income/revenue ×100. Growth/dilution = percent change from same fiscal period last year with positive base. Latest acceptance for latest period wins; no merging partial amendments. Missing, conflicting, unsupported or incomparable inputs are null. No extensions, FX conversion, segment reconciliation or SIC→GICS.
 

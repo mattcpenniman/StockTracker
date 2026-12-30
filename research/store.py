@@ -45,6 +45,10 @@ def verify(root, version):
     if not re.fullmatch("[a-f0-9]{64}", version):
         raise ValueError("invalid version")
     folder = root / version
+    if folder.is_symlink() or any(
+        p.is_symlink() or not p.is_file() for p in folder.iterdir()
+    ):
+        raise ValueError("expected regular files")
     manifest = (folder / "manifest.json").read_bytes()
     if sha(manifest) != version:
         raise ValueError("manifest mismatch")
@@ -90,4 +94,23 @@ def publish(root, records, metadata):
     if not (root / version).exists():
         staging.rename(root / version)
     activate(root, version)
+    return version
+
+
+def replicate(source, destination, version):
+    """One local pin, no network, no pruning. Single writer on trusted filesystems."""
+    for root in (source, destination):
+        if root.is_symlink() or not root.is_dir() or root.stat().st_mode & 0o077:
+            raise ValueError("private directories required")
+    if source.samefile(destination):
+        raise ValueError("distinct roots required")
+    verify(source, version)
+    if not (destination / version).exists():
+        temp = Path(tempfile.mkdtemp(dir=destination))
+        folder = temp / version
+        for path in (source / version).iterdir():
+            atomic(folder / path.name, path.read_bytes())
+        verify(temp, version)
+        folder.rename(destination / version)
+    activate(destination, version)
     return version
