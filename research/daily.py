@@ -1,0 +1,204 @@
+"""Offline daily close snapshots from explicit raw SIP receipts."""
+
+import json
+import math
+import statistics as stats
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .sec import evidence
+from .store import encode, publish, sha, symbol, utc, verify
+
+CALENDAR = Path(__file__).resolve().parents[1] / "history/sessions.csv"
+CLOSE = {
+    day: f"{day}T{int(hour):02}:00:00+00:00"
+    for day, hour in (line.split(",") for line in CALENDAR.read_text().splitlines())
+}
+
+
+def sessions(start, end):
+    if start not in CLOSE or end not in CLOSE or start > end:
+        raise ValueError("outside session calendar")
+    return [d for d in CLOSE if start <= d <= end]
+
+
+def valid(row):
+    values = [row[k] for k in "ohlcv"]
+    return (
+        all(type(x) in (float, int) and math.isfinite(x) for x in values)
+        and 0
+        < row["l"]
+        <= min(row["o"], row["c"])
+        <= max(row["o"], row["c"])
+        <= row["h"]
+        and row["v"] >= 0
+        and row["final"] is True
+        and row["feed"] == "sip"
+        and row["adjustment"] == "raw"
+        and utc(row["observed_at"]) >= CLOSE[row["session"]]
+    )
+
+
+def contiguous(source, days, cutoff):
+    rows = {}
+    for row in source["bars"]:
+        d = row["session"]
+        if d in CLOSE and utc(row["observed_at"]) <= cutoff and valid(row):
+            if (
+                d in rows
+                and utc(rows[d]["observed_at"]) == utc(row["observed_at"])
+                and rows[d] != row
+            ):
+                raise ValueError("ambiguous revision")
+            if d not in rows or utc(rows[d]["observed_at"]) < utc(row["observed_at"]):
+                rows[d] = row
+    boundaries = set()
+    for action in source["actions"]:
+        if utc(action["observed_at"]) <= cutoff:
+            if action["session"] not in CLOSE:
+                raise ValueError("action off calendar")
+            boundaries.add(action["session"])
+    result = []
+    for day in reversed(days):
+        if day not in rows:
+            break
+        result.append(rows[day])
+        if day in boundaries:
+            break
+    return result[::-1]
+
+
+def features(rows, spy):
+    c = [r["c"] for r in rows]
+    b = [r["c"] for r in spy]
+    mean = stats.fmean
+    values = {
+        f"sma_{n}": mean(c[-n:]) if len(c) >= n else None
+        for n in (5, 10, 20, 50, 100, 200)
+    }
+    for n in (1, 5, 10, 20, 60):
+        values[f"return_{n}_pct"] = (
+            (c[-1] / c[-n - 1] - 1) * 100 if len(c) > n else None
+        )
+    values.update(
+        rsi_14=None,
+        atr_14=None,
+        relative_volume_20=None,
+        volatility_20_pct=None,
+        drawdown_20_pct=None,
+        spy_relative_20_pp=None,
+        beta_20=None,
+        correlation_20=None,
+    )
+    if len(c) > 14:
+        delta = [y - x for x, y in zip(c[-15:], c[-14:])]
+        up = mean(max(d, 0) for d in delta)
+        down = mean(max(-d, 0) for d in delta)
+        values["rsi_14"] = 100 * up / (up + down) if up + down else 50
+        values["atr_14"] = mean(
+            max(r["h"], p) - min(r["l"], p) for p, r in zip(c[-15:], rows[-14:])
+        )
+    if len(c) >= 20:
+        volume = mean(r["v"] for r in rows[-20:])
+        values["relative_volume_20"] = rows[-1]["v"] / volume if volume else None
+        values["drawdown_20_pct"] = (c[-1] / max(c[-20:]) - 1) * 100
+    if len(c) > 20:
+        ratios = [y / x for x, y in zip(c[-21:], c[-20:])]
+        values["volatility_20_pct"] = (
+            stats.stdev(map(math.log, ratios)) * math.sqrt(252) * 100
+        )
+        if len(b) > 20:
+            market = [y / x for x, y in zip(b[-21:], b[-20:])]
+            values["spy_relative_20_pp"] = (
+                values["return_20_pct"] - (b[-1] / b[-21] - 1) * 100
+            )
+            if stats.variance(market):
+                values["beta_20"] = stats.covariance(ratios, market) / stats.variance(
+                    market
+                )
+                if stats.variance(ratios):
+                    values["correlation_20"] = stats.correlation(ratios, market)
+    reasons = {
+        k: "warmup_gap_action_or_zero_denominator"
+        for k, v in values.items()
+        if v is None
+    }
+    if len(b) <= 20:
+        for k in ("spy_relative_20_pp", "beta_20", "correlation_20"):
+            reasons[k] = "missing_spy_window"
+    return values, reasons
+
+
+def build(root, request):
+    start = time.monotonic()
+    now = datetime.now(timezone.utc).isoformat()
+    cutoff = utc(request["cutoff"])
+    day = request["session"]
+    if not CLOSE[day] <= cutoff <= now:
+        raise ValueError("invalid close cutoff")
+    days = [d for d in CLOSE if d <= day][-200:]
+    sources = request["symbols"]
+    benchmark = sources.get("SPY", {"bars": [], "actions": []})
+    if not 1 <= len(sources) <= 600:
+        raise ValueError("symbol limit")
+    spy = contiguous(benchmark, days, cutoff)
+    meta = dict(
+        schema_version=1,
+        calendar=sha(CALENDAR.read_bytes()),
+        feed="sip",
+        adjustment="raw",
+        session=day,
+        cutoff=cutoff,
+        benchmark_revision=sha(encode(benchmark)),
+    )
+    current = root / "CURRENT"
+    previous = current.read_text().strip() if current.exists() else None
+    old = verify(root, previous)["files"] if previous else {}
+    changed = 0
+    records = []
+    for ticker, source in sources.items():
+        symbol(ticker)
+        revision = sha(encode([meta, source]))
+        if ticker in old:
+            cached = json.loads((root / previous / (ticker + ".json")).read_bytes())
+            if cached["provenance"]["revision"] == revision:
+                records.append(cached)
+                continue
+        rows = contiguous(source, days, cutoff)
+        metrics, reasons = features(rows, spy)
+        sec = evidence(ticker, source.get("sec"), cutoff)
+        records.append(
+            dict(
+                schema_version=1,
+                symbol=ticker,
+                session=day,
+                observed_at=cutoff,
+                indicators=metrics,
+                null_reasons={**reasons, **sec.pop("reasons")},
+                provenance=dict(
+                    meta,
+                    revision=revision,
+                    computed_at=now,
+                    continuous_sessions=len(rows),
+                    available_at=max(
+                        (utc(r["observed_at"]) for r in rows + spy), default=None
+                    ),
+                ),
+                **sec,
+            )
+        )
+        changed += 1
+    version = (
+        publish(root, records, meta)
+        if changed or set(sources) != set(old)
+        else previous
+    )
+    return dict(
+        version=version,
+        changed=changed,
+        seconds=time.monotonic() - start,
+        covered=sum(bool(r["provenance"]["continuous_sessions"]) for r in records),
+        requested=len(records),
+        bytes=sum(p.stat().st_size for p in (root / version).iterdir()),
+    )
