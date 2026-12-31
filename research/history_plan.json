@@ -1,0 +1,46 @@
+{
+  "checked": "2026-12-31",
+  "warmup_sessions": 220,
+  "maturity_sessions": 20,
+  "holdings": [
+    {"kind": "bars", "name": "harness-sealed-sp500", "start": "2016-01-04", "end": "2025-12-31", "where": ".79 data/datasets/mcp2276-sp500-sip-corrected-20160101-20251231-330a56fe10888f4c", "feed": "sip", "adjustment": "raw", "symbols": "501 of 503", "rows": 1216889, "bytes": 348029660, "quarantine": 0, "universe": "current list of 2026-09, applied to the past"},
+    {"kind": "bars", "name": "harness-sealed-nasdaq100", "start": "2016-01-04", "end": "2025-12-31", "where": ".79 data/datasets/mcp820-nasdaq-100-sip-corrected-20160101-20251231-4bbece21735a65da", "feed": "sip", "adjustment": "raw", "symbols": "101 of 102", "universe": "current list of 2026-09, applied to the past"},
+    {"kind": "bars", "name": "harness-sealed-sp500-2026", "start": "2026-01-02", "end": "2026-12-16", "where": ".79 data/datasets/mcp2313-sp500-sip-2026-corrected-20260101-20261216-127e5eccfca35c04", "feed": "sip", "adjustment": "raw", "symbols": "503 of 503", "rows": 120589, "quarantine": 0, "universe": "current list of 2026-09"},
+    {"kind": "bars", "name": "rolling-raw-history", "start": "2025-10-20", "end": "2026-12-30", "where": ".80 market-history/history.sqlite", "feed": "sip", "adjustment": "raw", "symbols": "510 of 515 current", "rows": 154489, "universe": "operator list; mutable, not sealed"},
+    {"kind": "membership", "name": "public-list-revisions", "start": "2012-12-27", "end": "2026-12-26", "complete": false, "where": "research.reference (VEC-2912)", "quality": "205 dated lists; names between two lists can be uncertain; not complete"},
+    {"kind": "actions", "name": "harness-sealed-actions", "start": "2016-01-04", "end": "2025-12-31", "complete": false, "where": "inside the sealed datasets", "quality": "alpaca:corporate-actions with reviewed corrections; only for the 503 current names"}
+  ],
+  "protected": [
+    {"name": "holdout 2022-01-03 to 2025-12-31", "dates": ["2022-01-03", "2025-12-31"]},
+    {"name": "holdout 2022-12-29 to 2024-12-31", "dates": ["2022-12-29", "2024-12-31"]},
+    {"name": "holdout 2025-10-07 to 2025-12-31", "dates": ["2025-10-07", "2025-12-31"]},
+    {"name": "holdout 2026-01-02 to 2026-12-16", "dates": ["2026-01-02", "2026-12-16"]}
+  ],
+  "windows": [
+    {"name": "2016-2018 rise", "start": "2016-11-16", "end": "2018-09-20"},
+    {"name": "2018 decline", "start": "2018-09-21", "end": "2018-12-24"},
+    {"name": "2019 rise", "start": "2018-12-26", "end": "2020-02-19"},
+    {"name": "2020 crash and recovery", "start": "2020-02-20", "end": "2020-08-18"},
+    {"name": "2020-2021 rise", "start": "2020-08-19", "end": "2021-12-02"},
+    {"name": "2022 decline", "start": "2022-01-04", "end": "2022-10-12"},
+    {"name": "2022-2026 rise", "start": "2022-10-13", "end": "2026-12-16"}
+  ],
+  "limits": {
+    "requests_per_minute": 60,
+    "provider_requests_per_minute": 200,
+    "rows_per_page": 10000,
+    "symbols_per_request": 12,
+    "bytes_per_row": 300,
+    "copies": 3
+  },
+  "acquisitions": [
+    {"name": "former S&P 500 members", "source": "Alpaca SIP raw daily bars and corporate actions", "start": "2016-01-04", "end": "2021-12-31", "symbols": 237, "bars": true, "actions": true, "licence": "existing Alpaca account; access to delisted symbols not checked", "cost": "no new purchase expected; not confirmed", "needs": "a probe of about 5 delisted symbols first; ticker reuse checked against research.reference"},
+    {"name": "actions for the current rolling window", "source": "Alpaca corporate actions", "start": "2025-10-20", "end": "2026-12-30", "symbols": 526, "bars": false, "actions": true, "licence": "existing Alpaca account, already used by sealed datasets", "cost": "no new purchase expected", "needs": "import into research.actions (VEC-2911)"}
+  ],
+  "unavailable": [
+    {"what": "2000-2002 and 2007-2009 declines", "why": "no source held; Alpaca SIP history and the session calendar start in 2016; would need another licence"},
+    {"what": "complete dated index membership", "why": "needs a licensed index file; public lists are snapshots"},
+    {"what": "delisting dates and final values", "why": "no source held; the provider's asset list has no delisting date"},
+    {"what": "2022-2026 for new model evaluation", "why": "already covered by recorded holdouts; not to be reopened"}
+  ]
+}
