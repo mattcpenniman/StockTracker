@@ -72,6 +72,7 @@ class Site:
     def __init__(self):
         self.pages, self.calls, self.status = {}, [], 200
         self.filings = []
+        self.older = [filing(99, "10-K", 900)]  # before every window
         self.facts = {}
         old, new = (430, 65)
         self.add(
@@ -118,7 +119,8 @@ class Site:
                 "1": dict(cik_str=5, ticker="BRK-B"),
             }
         elif url == collect.submissions_url(CIK):
-            columns = {k: [f[k] for f in self.filings] for k in self.filings[0]}
+            listed = self.filings + self.older
+            columns = {k: [f[k] for f in listed] for k in listed[0]}
             body = dict(
                 cik=str(CIK), tickers=["GEN"], filings=dict(recent=columns, files=[])
             )
@@ -219,6 +221,21 @@ class Collect(unittest.TestCase):
             ],
         )
 
+    def test_new_registrant_and_bank_revenue(self):
+        self.site.filings.pop(0)
+        self.site.older = []
+        rows = self.site.facts.pop("Revenues")
+        self.site.facts["RevenuesNetOfInterestExpense"] = rows
+        self.fetch()
+        source, out = self.result()
+        families = source["coverage"]["families"]
+        self.assertEqual(families["periodic"]["status"], "short_history")
+        self.assertEqual(families["periodic"]["history_starts"], ago(35))
+        self.assertEqual(families["insider"]["status"], "short_history")
+        self.assertEqual(out["reasons"]["filing_changes"], "short_history")
+        self.assertEqual(out["fundamentals"]["revenue"], 1100)
+        self.assertIsNone(out["fundamentals"]["growth_pct"])
+
     def test_other_issuer_only_is_complete(self):
         self.site.filings.pop()
         self.site.add(filing(11, "4", 5, "b.xml"), form4(cik=99))
@@ -317,5 +334,9 @@ class Collect(unittest.TestCase):
     def test_identity_required(self):
         with patch.dict(os.environ), contextlib.redirect_stderr(io.StringIO()):
             os.environ.pop("SEC_USER_AGENT", None)
-            with self.assertRaises(SystemExit):
-                collect.main(["fetch", "GEN", "--root", str(self.root)])
+            stored = self.root / "contact"
+            with patch.object(collect, "CONTACT", stored):
+                with self.assertRaises(SystemExit):
+                    collect.main(["fetch", "GEN", "--root", str(self.root)])
+                stored.write_text(AGENT + "\n")
+                self.assertEqual(collect.contact(), AGENT)
