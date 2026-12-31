@@ -261,9 +261,12 @@ class Collect(unittest.TestCase):
             )
             + context("other", 99)
             + '<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
-            + '<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="all">2026</ix:nonNumeric>'
+            # Combined reports nest one registrant's tag inside the other's.
+            + '<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="other">'
+            + '<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="all">'
+            + "<span>2026</span></ix:nonNumeric></ix:nonNumeric>"
             + '<ix:nonNumeric name="dei:DocumentFiscalPeriodFocus" contextRef="all">Q2</ix:nonNumeric>'
-            + tag("Revenues", "all", "1,<b>100</b>.5")
+            + tag("Revenues", "other", tag("Revenues", "all", "1,<b>100</b>.5"))
             + tag("Revenues", "part", "7")
             + tag("Revenues", "other", "8")
             + tag("NetIncomeLoss", "all", "12", ' sign="-"')
@@ -333,6 +336,55 @@ class Collect(unittest.TestCase):
         self.assertEqual(
             {c["kind"] for c in out["filing_changes"]}, {"section_not_found", "event"}
         )
+
+    def test_contract_revenue_that_is_only_a_slice(self):
+        rows = self.site.facts.pop("Revenues")
+        self.site.facts["RevenueFromContractWithCustomerExcludingAssessedTax"] = rows
+        lease = self.site.facts["OperatingLeaseLeaseIncome"] = [dict(rows[1], val=200)]
+        self.fetch()
+        self.assertEqual(self.result()[1]["fundamentals"]["revenue"], 1100)
+        lease[0]["val"] = 90000
+        self.fetch()
+        out = self.result()[1]
+        self.assertIsNone(out["fundamentals"]["revenue"])
+        self.assertIsNone(out["fundamentals"]["growth_pct"])
+        self.assertIn("revenue", out["reasons"])
+        # A utility's stated total wins over its contract revenue.
+        self.site.facts["RegulatedAndUnregulatedOperatingRevenue"] = [
+            dict(r, val=r["val"] + 10) for r in rows
+        ]
+        self.fetch()
+        self.assertEqual(self.result()[1]["fundamentals"]["revenue"], 1110)
+
+    def test_revenues_only_in_the_segment_note(self):
+        name = "RevenueFromContractWithCustomerExcludingAssessedTax"
+        self.site.facts[name] = [
+            dict(r, val=r["val"] - 100) for r in self.site.facts["Revenues"]
+        ]
+
+        def page(*tags):
+            return (
+                f'<xbrli:context id="all"><xbrli:entity><xbrli:identifier scheme="x">{CIK:010}'
+                f"</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>{ago(154)}"
+                f"</xbrli:startDate><xbrli:endDate>{ago(65)}</xbrli:endDate></xbrli:period></xbrli:context>"
+                + "".join(
+                    f'<ix:nonFraction contextRef="all" name="us-gaap:{t}">1</ix:nonFraction>'
+                    for t in tags
+                )
+            ).encode()
+
+        url = filing_url(CIK, self.site.filings[1])
+        for tags, expected in [
+            ((name, "EarningsPerShareDiluted", "Revenues"), 1000),
+            ((name, "Revenues", "EarningsPerShareDiluted"), 1100),
+            ((name, "Revenues"), 1100),
+        ]:
+            self.site.pages[url] = page(*tags)
+            self.fetch()
+            Archive(self.root).add(url, self.site.pages[url], NOW.isoformat())
+            self.assertEqual(
+                self.result()[1]["fundamentals"]["revenue"], expected, tags
+            )
 
     def test_daily_and_harness(self):
         self.fetch()

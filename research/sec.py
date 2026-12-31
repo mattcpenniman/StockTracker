@@ -87,6 +87,7 @@ TAGS = dict(
     revenue=[
         "Revenues",  # the total; contract revenue can be only a part of it
         "RevenuesNetOfInterestExpense",  # banks
+        "RegulatedAndUnregulatedOperatingRevenue",  # utilities
         "RevenueFromContractWithCustomerExcludingAssessedTax",
         "RevenueFromContractWithCustomerIncludingAssessedTax",
         "SalesRevenueNet",
@@ -99,6 +100,27 @@ TAGS = dict(
     debt=["LongTermDebtNoncurrent"],
     shares=["CommonStockSharesOutstanding"],
 )
+# Revenue that customer contracts leave out. When one of these is larger, the contract
+# figure is only a slice (a landlord's fees, a bank's service charges), not the total.
+OTHER_REVENUE = [
+    "InterestAndDividendIncomeOperating",
+    "InterestIncomeExpenseNet",
+    "NoninterestIncome",
+    "OperatingLeaseLeaseIncome",
+    "RegulatedOperatingRevenue",
+]
+KEPT = {tag for tags in TAGS.values() for tag in tags} | set(OTHER_REVENUE)
+
+
+def partial_revenue(facts, chosen):
+    return chosen["concept"].startswith("RevenueFromContract") and any(
+        f["concept"] in OTHER_REVENUE
+        and f["unit"] == chosen["unit"]
+        and f.get("start") == chosen["start"]
+        and f["end"] == chosen["end"]
+        and f["val"] > chosen["val"]
+        for f in facts
+    )
 
 
 def reduce_facts(doc):
@@ -110,6 +132,8 @@ def reduce_facts(doc):
         unit = {"eps": "USD/shares", "shares": "shares"}.get(key, "USD")
         metrics[key] = None
         for tag in tags:
+            if tag == "Revenues" and doc.get("segment_total"):
+                continue
             candidates = []
             for fact in doc["facts"]:
                 if (fact["taxonomy"], fact["concept"], fact["unit"], fact["end"]) != (
@@ -130,7 +154,9 @@ def reduce_facts(doc):
                         continue
                 candidates.append(fact)
             if candidates:
-                if len({(r.get("start"), r["val"]) for r in candidates}) == 1:
+                if len(
+                    {(r.get("start"), r["val"]) for r in candidates}
+                ) == 1 and not partial_revenue(doc["facts"], candidates[0]):
                     metrics[key] = candidates[0]["val"]
                     selected[key] = candidates[0]
                 break

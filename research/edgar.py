@@ -7,7 +7,7 @@ from datetime import date
 from html.parser import HTMLParser
 from xml.etree import ElementTree as ET
 
-from .sec import TAGS
+from .sec import KEPT
 from .store import sha, utc
 
 
@@ -30,7 +30,7 @@ def company_facts(body, meta):
         raise ValueError("Company Facts issuer")
     result = []
     for tag, entry in data["facts"].get("us-gaap", {}).items():
-        if not any(tag in names for names in TAGS.values()):
+        if tag not in KEPT:
             continue
         for unit, rows in entry["units"].items():
             for row in rows:
@@ -61,11 +61,23 @@ def _attributes(text):
     return dict(re.findall(r'([\w:-]+)\s*=\s*"([^"]*)"', text))
 
 
-def inline_facts(body, meta):
-    """Company-wide facts tagged in the filing itself, for accessions that Company
-    Facts omits. Returns (fiscal year, fiscal period, facts) or None."""
-    text = _text(body)
-    contexts, units, facts, labels = {}, {}, [], {}
+def _tagged(text, name):
+    """(attributes, content) of each element in document order, including one nested in
+    another: combined reports wrap a shared value once per registrant."""
+    found, opened = [], []
+    for m in re.finditer(rf"<ix:{name}\s([^>]*)>|</ix:{name}\s*>", text):
+        if m[1] is None:
+            if opened:
+                start, attributes = opened.pop()
+                found.append((start, attributes, text[start : m.start()]))
+        elif not m[1].endswith("/"):
+            opened.append((m.end(), m[1]))
+    return [(_attributes(a), content) for _, a, content in sorted(found)]
+
+
+def _contexts(text, issuer):
+    """Dates of each company-wide context, by id."""
+    contexts = {}
     for m in re.finditer(
         r"<(?:\w+:)?context\s([^>]*)>(.*?)</(?:\w+:)?context>", text, re.S
     ):
@@ -76,32 +88,52 @@ def inline_facts(body, meta):
         )
         cik = re.search(r"<(?:\w+:)?identifier[^>]*>\s*(\d+)", m[2])
         # Segment members, and co-registrants in a combined report, are not the issuer.
-        if "ember" in m[2] or not cik or int(cik[1]) != int(meta["cik"]):
+        if "ember" in m[2] or not cik or int(cik[1]) != int(issuer):
             continue
         contexts[_attributes(m[1]).get("id")] = dates
+    return contexts
+
+
+def segment_total(body, doc):
+    """True when `Revenues` is absent from the income statement but contract revenue is
+    there: that `Revenues` is a segment-note total, before sales between units or for
+    one business. The statement is what is tagged ahead of the first per-share figure."""
+    text = _text(body)
+    contexts, seen = _contexts(text, doc["cik"]), set()
+    for m in re.finditer(r"<ix:nonFraction\s([^>]*)>", text):
+        a = _attributes(m[1])
+        dates = contexts.get(a.get("contextRef")) or {}
+        if "startDate" not in dates or dates.get("endDate") != doc["end"]:
+            continue
+        tag = a.get("name", "").partition(":")[2]
+        if tag.startswith("EarningsPerShare"):
+            return "Revenues" not in seen and any(
+                t.startswith("RevenueFromContract") for t in seen
+            )
+        seen.add(tag)
+    return False
+
+
+def inline_facts(body, meta):
+    """Company-wide facts tagged in the filing itself, for accessions that Company
+    Facts omits. Returns (fiscal year, fiscal period, facts) or None."""
+    text = _text(body)
+    contexts, units, facts, labels = _contexts(text, meta["cik"]), {}, [], {}
     for m in re.finditer(r"<(?:\w+:)?unit\s([^>]*)>(.*?)</(?:\w+:)?unit>", text, re.S):
         names = re.findall(r"<(?:\w+:)?measure>\s*(?:\w+:)?(\w+)", m[2])
         units[_attributes(m[1]).get("id")] = "/".join(names)
-    for m in re.finditer(r"<ix:nonNumeric\s([^>]*)>(.*?)</ix:nonNumeric>", text, re.S):
-        a = _attributes(m[1])
+    for a, content in _tagged(text, "nonNumeric"):
         if a.get("contextRef") in contexts and a.get("name") in (
             "dei:DocumentFiscalYearFocus",
             "dei:DocumentFiscalPeriodFocus",
         ):
-            labels[a["name"]] = re.sub(r"<[^>]*>", "", m[2]).strip()
-    for m in re.finditer(
-        r"<ix:nonFraction\s([^>]*)>(.*?)</ix:nonFraction>", text, re.S
-    ):
-        a = _attributes(m[1])
+            labels[a["name"]] = re.sub(r"<[^>]*>", "", content).strip()
+    for a, content in _tagged(text, "nonFraction"):
         namespace, _, tag = a.get("name", "").partition(":")
         dates = contexts.get(a.get("contextRef"))
-        if (
-            namespace != "us-gaap"
-            or not dates
-            or not any(tag in names for names in TAGS.values())
-        ):
+        if namespace != "us-gaap" or not dates or tag not in KEPT:
             continue
-        shown = re.sub(r"<[^>]*>", "", m[2]).replace(",", "").strip()
+        shown = re.sub(r"<[^>]*>", "", content).replace(",", "").strip()
         if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", shown):
             continue  # a dash or words: leave it missing rather than guess
         value = _number(f"{shown}e{int(a.get('scale') or 0)}")
