@@ -12,6 +12,8 @@ python -m research activate "$PIN" --root "$COPY"
 
 Repeat resume until `version` (four new symbol receipts per run, rechecks earlier receipts, final seal processes whole plan). Retry daily with identical bytes after interruption. On .80 capture the returned version (= SHA256 of manifest.json), independently convey this pin and asynchronously copy just that directory to .79, not CURRENT or temporary files. Verify before activation; roll back by activating a prior pin. Never trust a digest supplied solely by the copy. Keep all generations and original receipts. A crash may leave staging files but CURRENT switches by atomic rename only after verification. Read CURRENT once and pin `<version>/<SYMBOL>.json` with plain hex `.json.sha256` appended to the symbol stem. No automatic cleanup or transport.
 
+For the routine publication from stored history use `python -m research.close`; see [CLOSE.md](CLOSE.md).
+
 ## Daily
 
 Supply `session`, UTC `cutoff` and `symbols` keyed by ticker, including SPY and desired ETFs. Each holds `bars` (session, o/h/l/c/v, feed sip, adjustment raw, final true, observed_at ISO with zone), `actions` (session, observed_at) and optional `sec`. Use actual receipt timestamps, not bar dates. Include complete known action boundaries; absent inputs cannot detect undisclosed splits. Latest eligible finalized revision wins; stop at any known action or missing session in history/sessions.csv. A revision rebuilds that ticker's entire closing window; SPY or cutoff changes invalidate all. Rerun affected historical closes explicitly for retrospective corrections; no recursive state. Bump schema for formula changes.
