@@ -39,19 +39,18 @@ Supply sections as title→text. Compare successive same-form originals by norma
 ### Collecting real filings
 
 ```
-export SEC_USER_AGENT="Name contact@domain"      # chosen by the owner; sent with every request
 python -m research.collect fetch GEN MSFT --root "$SEC" --max-requests 400
 python -m research.collect normalize GEN MSFT --root "$SEC" --output "$SEC_SOURCES"
 python -m research daily close.json --root "$DAILY" --sec "$SEC_SOURCES"
 ```
 
-Use separate mode-0700 folders. `fetch` runs one request at a time (at most 4/s), refreshes the ticker list, filing list and Company Facts, then downloads only filings it does not have. It stops at the request limit or when the SEC keeps refusing; run it again to continue. The contact is never written to the archive or output. Original bytes stay in `raw/`, with every receipt time in `receipts.jsonl`. `normalize` is offline; `--cutoff` ignores later receipts.
+Use separate mode-0700 folders. `fetch` runs one request at a time (at most 4/s), refreshes the ticker list, filing list and Company Facts, then downloads only filings it does not have. It stops at the request limit or when the SEC keeps refusing; run it again to continue. The SEC contact ("Name contact@domain", chosen by the owner) is read from `~/.config/stocktracker/sec-user-agent` (mode 0600) and sent with every request; `SEC_USER_AGENT` overrides it. Create that file on each host that collects. It is never committed or written to the archive or output. Original bytes stay in `raw/`, with every receipt time in `receipts.jsonl`. `normalize` is offline; `--cutoff` ignores later receipts.
 
 Windows: 10-K/10-Q and amendments 460 days (at most 12), 8-K 90 days (25), Form 4 90 days (80). A ticker/CIK match needs both SEC lists to agree and expires 7 days after its last check, so an old collection is rejected, not reused. A rejected symbol shows `sec: rejected` and does not stop the export.
 
 Only risk factors and management's discussion are compared in 10-K/10-Q, and numbered items in 8-K. Headings are found by item number, taking the longest text so a table of contents is ignored; issuers without item headings give `section_not_found`. Company Facts are used only when the accession has one unambiguous fiscal period. A 4/A replaces its original only when date and owners match exactly one filing and every original row is repeated; otherwise it is skipped and listed.
 
-`sec_coverage` records, per family, the window and the listed, used and skipped filings. `null_reasons` separates `none_in_window` (collected, nothing filed), `partial_collection` and `not_collected`.
+`sec_coverage` records, per family, the window and the listed, used and skipped filings. `short_history` means the company number is newer than the window (a new listing, or a holding-company change whose earlier filings are under the old number; these are not joined). `null_reasons` separates `none_in_window` (collected, nothing filed), `partial_collection` and `not_collected`.
 
 ## Archive and Harness
 
