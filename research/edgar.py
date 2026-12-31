@@ -71,6 +71,8 @@ class _Blocks(HTMLParser):
             self.skip.append(tag)
         if tag in self.blocks:
             self.lines.append("\n")
+        elif tag in ("td", "th"):
+            self.lines.append(" ")
 
     def handle_endtag(self, tag):
         if self.skip and tag == self.skip[-1]:
@@ -115,12 +117,10 @@ def ownership(body, meta):
         raise ValueError("invalid ownership XML") from exc
     for node in root.iter():
         node.tag = node.tag.split("}")[-1]
-    if (
-        root.tag != "ownershipDocument"
-        or root.findtext("documentType") != meta["form"]
-        or int(root.findtext("issuer/issuerCik", "0")) != int(meta["cik"])
-    ):
+    if root.tag != "ownershipDocument" or root.findtext("documentType") != meta["form"]:
         raise ValueError("ownership identity")
+    if int(root.findtext("issuer/issuerCik", "0")) != int(meta["cik"]):
+        raise ValueError("ownership issuer")
     owners = []
     for owner in root.findall("reportingOwner/reportingOwnerId"):
         owners.append(
@@ -162,7 +162,7 @@ def ownership(body, meta):
     return dict(owners=owners, transactions=transactions)
 
 
-def document(meta, receipt, *, facts=None):
+def document(meta, receipt, *, facts=None, sections=None):
     """Build one evidence() input from Client.fetch tuples or archived equivalents."""
     body, digest, seen = receipt
     if sha(body) != digest:
@@ -176,7 +176,7 @@ def document(meta, receipt, *, facts=None):
             doc["replaces"] = meta["replaces"]
         doc.update(ownership(body, meta))
     elif doc["form"] in ("10-Q", "10-K", "10-Q/A", "10-K/A", "8-K", "8-K/A"):
-        doc["sections"] = filing_html(body)
+        doc["sections"] = filing_html(body) if sections is None else sections
         if facts is not None:
             raw, pin, received = facts
             if sha(raw) != pin or not doc["form"].startswith("10-"):

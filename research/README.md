@@ -1,6 +1,6 @@
 # Private research v1 (Python 3.11+)
 
-CLI offline only. No listener, scheduling, account access, or hot SQLite/adjusted PostgreSQL writes. Use separate existing mode-0700 roots outside the checkout, a single writer, trusted local inputs, umask 077. At most 600 symbols, 128 MiB CLI input, 16 MiB per symbol output. Examples of normalized input fields: `tests/test_research.py`.
+`python -m research` is offline only; `python -m research.collect fetch` is the one command that uses the network. No listener, scheduling, account access, or hot SQLite/adjusted PostgreSQL writes. Use separate existing mode-0700 roots outside the checkout, a single writer, trusted local inputs, umask 077. At most 600 symbols, 128 MiB CLI input, 16 MiB per symbol output. Examples of normalized input fields: `tests/test_research.py`.
 
 ```
 python -m research inventory raw.json
@@ -20,7 +20,7 @@ Supply `session`, UTC `cutoff` and `symbols` keyed by ticker, including SPY and 
 
 ## SEC
 
-Inputs are normalized accession envelopes, not raw HTML/XML. `sec.mappings` must supply verified ticker/CIK date ranges with first observations. `documents` require issuer cik, accession, form, accepted_at, observed_at (first receipt, never earlier than the actual collection), source_hash (original bytes SHA256). Both times must pass cutoff. Keep retrospective downloads separate from contemporaneous evidence. Source hashes and mapping verification are upstream attestations. Client accepts an injected bounded HTTPS transport (URL, headers, timeout seconds, byte cap → status, bytes), no redirects; serialized ≤4/s, per-process cache, explicit refresh and bounded retry. The default `research.sec.Client("Organization contact@example.org")` uses direct TLS GET only to data.sec.gov or www.sec.gov. Supply real operator identification only for an independently authorized collection. No redirects, compressed bodies or credentials; 16 MiB per receipt, 10s socket timeout (not a total deadline), three attempts, eight-entry memory cache. Use one shared client: no distributed throttling. No collection in the CLI.
+Inputs are normalized accession envelopes, not raw HTML/XML. `sec.mappings` must supply verified ticker/CIK date ranges with first observations. `documents` require issuer cik, accession, form, accepted_at, observed_at (first receipt, never earlier than the actual collection), source_hash (original bytes SHA256). Both times must pass cutoff. Keep retrospective downloads separate from contemporaneous evidence. Source hashes and mapping verification are upstream attestations. Client accepts an injected bounded HTTPS transport (URL, headers, timeout seconds, byte cap → status, bytes), no redirects; serialized ≤4/s, per-process cache, explicit refresh and bounded retry. The default `research.sec.Client("Organization contact@example.org")` uses direct TLS GET only to data.sec.gov or www.sec.gov. Supply real operator identification only for an independently authorized collection. No redirects, compressed bodies or credentials; 16 MiB per receipt, 10s socket timeout (not a total deadline), three attempts, eight-entry memory cache. Use one shared client: no distributed throttling. Collection is the separate command below.
 
 `research.edgar.document(meta, receipt, facts=optional_company_facts_receipt)` returns a normalized documents entry. Receipts are (UTF-8 bytes, pinned SHA256, ISO first observation) from archives or Client.fetch. Retain original receipts independently. Supply verified accession/form/cik/accepted_at, plus fy/fp/end for Company Facts or replaces for 4/A. Filing HTML section extraction uses block/Item heading heuristics, not a full inline XBRL parser. Review empty, duplicate or ambiguous sections and tables of contents before use. Facts filter on issuer, accession and supported US GAAP tags; combined documents use the later receipt time. Form 4 uses standalone ownership XML, rejects DTDs and requires transaction rows; no SGML extraction, holdings-only reports or automatic amendment linkage.
 
@@ -32,9 +32,26 @@ python -m research replicate "$PIN" --root "$DAILY" --destination "$COPY"
 
 This verifies both sides, rejects symlinks and extra files, and activates only the pinned generation. Trusted single-writer directories only. No remote transfer, scheduling or pruning.
 
-10-K/Q and /A: supply fy, fp, end and accession-specific facts (taxonomy, concept, unit, start for durations, end, val). See TAGS for US GAAP precedence. Annual 350–380 or quarterly 80–100 days only, no cumulative YTD subtraction. USD unless diluted EPS USD/shares or instant shares; cash and noncurrent long-term debt are instants, not total debt. Signed income and operating cash flow; subtract positive capex outlay for FCF, net margin = income/revenue ×100. Growth/dilution = percent change from same fiscal period last year with positive base. Latest acceptance for latest period wins; no merging partial amendments. Missing, conflicting, unsupported or incomparable inputs are null. No extensions, FX conversion, segment reconciliation or SIC→GICS.
+10-K/Q and /A: supply fy, fp, end and accession-specific facts (taxonomy, concept, unit, start for durations, end, val). See TAGS for US GAAP precedence; total `Revenues` comes before contract revenue, which can be only part of it. Annual 350–380 or quarterly 80–100 days only, no cumulative YTD subtraction. USD unless diluted EPS USD/shares or instant shares; cash and noncurrent long-term debt are instants, not total debt. Signed income and operating cash flow; subtract positive capex outlay for FCF, net margin = income/revenue ×100. Growth/dilution = percent change from same fiscal period last year with positive base. Latest acceptance for latest period wins; no merging partial amendments. Missing, conflicting, unsupported or incomparable inputs are null. No extensions, FX conversion, segment reconciliation or SIC→GICS.
 
 Supply sections as title→text. Compare successive same-form originals by normalized title, preserve changes and escaped 4096-character excerpts with hashes, not inferred significance. Separate 8-K events and amendments. Form 4 owners share one transaction array; 4/A requires a complete replacement referencing prior accession via replaces. Preserve individual rows, derivative flags, unknown codes and footnotes; never infer motive. Treat **all** output as untrusted data, render as text only. Other forms unsupported.
+
+### Collecting real filings
+
+```
+export SEC_USER_AGENT="Name contact@domain"      # chosen by the owner; sent with every request
+python -m research.collect fetch GEN MSFT --root "$SEC" --max-requests 400
+python -m research.collect normalize GEN MSFT --root "$SEC" --output "$SEC_SOURCES"
+python -m research daily close.json --root "$DAILY" --sec "$SEC_SOURCES"
+```
+
+Use separate mode-0700 folders. `fetch` runs one request at a time (at most 4/s), refreshes the ticker list, filing list and Company Facts, then downloads only filings it does not have. It stops at the request limit or when the SEC keeps refusing; run it again to continue. The contact is never written to the archive or output. Original bytes stay in `raw/`, with every receipt time in `receipts.jsonl`. `normalize` is offline; `--cutoff` ignores later receipts.
+
+Windows: 10-K/10-Q and amendments 460 days (at most 12), 8-K 90 days (25), Form 4 90 days (80). A ticker/CIK match needs both SEC lists to agree and expires 7 days after its last check, so an old collection is rejected, not reused. A rejected symbol shows `sec: rejected` and does not stop the export.
+
+Only risk factors and management's discussion are compared in 10-K/10-Q, and numbered items in 8-K. Headings are found by item number, taking the longest text so a table of contents is ignored; issuers without item headings give `section_not_found`. Company Facts are used only when the accession has one unambiguous fiscal period. A 4/A replaces its original only when date and owners match exactly one filing and every original row is repeated; otherwise it is skipped and listed.
+
+`sec_coverage` records, per family, the window and the listed, used and skipped filings. `null_reasons` separates `none_in_window` (collected, nothing filed), `partial_collection` and `not_collected`.
 
 ## Archive and Harness
 

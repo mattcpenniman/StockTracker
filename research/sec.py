@@ -77,7 +77,7 @@ class Client:
                     )
                     break
                 if status not in (403, 429, 500, 502, 503, 504):
-                    raise ValueError("invalid response")
+                    raise ValueError(f"invalid response {status}")
             else:
                 raise TimeoutError("SEC retry exhausted")
         return self.cache[url]
@@ -85,8 +85,8 @@ class Client:
 
 TAGS = dict(
     revenue=[
+        "Revenues",  # the total; contract revenue can be only a part of it
         "RevenueFromContractWithCustomerExcludingAssessedTax",
-        "Revenues",
         "SalesRevenueNet",
     ],
     income=["NetIncomeLoss"],
@@ -286,7 +286,9 @@ def evidence(ticker, source, cutoff):
                             changes.append(
                                 dict(
                                     meta,
-                                    kind="text_change",
+                                    kind="text_change"
+                                    if before and after
+                                    else "section_not_found",
                                     topic=safe(key),
                                     previous=anchor,
                                     before=before,
@@ -319,6 +321,9 @@ def evidence(ticker, source, cutoff):
             if h["fy"] == latest["fy"] - 1
             and h["fp"] == latest["fp"]
             and h["form"].split("/")[0] == latest["form"].split("/")[0]
+            and 350
+            <= (date.fromisoformat(latest["end"]) - date.fromisoformat(h["end"])).days
+            <= 380
         ]
         for metric, name in [("revenue", "growth_pct"), ("shares", "dilution_pct")]:
             base = prior[-1]["metrics"][metric] if prior else None
@@ -336,4 +341,18 @@ def evidence(ticker, source, cutoff):
         )
     else:
         result["reasons"]["fundamentals"] = "no_eligible_facts"
+    coverage = source.get("coverage")
+    if coverage and utc(coverage["observed_at"]) <= cutoff:
+        # Say whether an empty list means "none filed" or "not fully collected".
+        result["sec_coverage"] = coverage
+        families = coverage["families"]
+        for key, names in [
+            ("filing_changes", ("periodic", "events")),
+            ("insider_activity", ("insider",)),
+        ]:
+            states = {families[n]["status"] for n in names}
+            if "partial" in states:
+                result["reasons"][key] = "partial_collection"
+            elif not result[key]:
+                result["reasons"][key] = "none_in_window"
     return result
