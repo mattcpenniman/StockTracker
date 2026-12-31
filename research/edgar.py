@@ -57,6 +57,72 @@ def company_facts(body, meta):
     return result
 
 
+def _attributes(text):
+    return dict(re.findall(r'([\w:-]+)\s*=\s*"([^"]*)"', text))
+
+
+def inline_facts(body, meta):
+    """Company-wide facts tagged in the filing itself, for accessions that Company
+    Facts omits. Returns (fiscal year, fiscal period, facts) or None."""
+    text = _text(body)
+    contexts, units, facts, labels = {}, {}, [], {}
+    for m in re.finditer(
+        r"<(?:\w+:)?context\s([^>]*)>(.*?)</(?:\w+:)?context>", text, re.S
+    ):
+        dates = dict(
+            re.findall(
+                r"<(?:\w+:)?(startDate|endDate|instant)>\s*(\d{4}-\d\d-\d\d)", m[2]
+            )
+        )
+        cik = re.search(r"<(?:\w+:)?identifier[^>]*>\s*(\d+)", m[2])
+        # Segment members, and co-registrants in a combined report, are not the issuer.
+        if "ember" in m[2] or not cik or int(cik[1]) != int(meta["cik"]):
+            continue
+        contexts[_attributes(m[1]).get("id")] = dates
+    for m in re.finditer(r"<(?:\w+:)?unit\s([^>]*)>(.*?)</(?:\w+:)?unit>", text, re.S):
+        names = re.findall(r"<(?:\w+:)?measure>\s*(?:\w+:)?(\w+)", m[2])
+        units[_attributes(m[1]).get("id")] = "/".join(names)
+    for m in re.finditer(r"<ix:nonNumeric\s([^>]*)>(.*?)</ix:nonNumeric>", text, re.S):
+        a = _attributes(m[1])
+        if a.get("contextRef") in contexts and a.get("name") in (
+            "dei:DocumentFiscalYearFocus",
+            "dei:DocumentFiscalPeriodFocus",
+        ):
+            labels[a["name"]] = re.sub(r"<[^>]*>", "", m[2]).strip()
+    for m in re.finditer(
+        r"<ix:nonFraction\s([^>]*)>(.*?)</ix:nonFraction>", text, re.S
+    ):
+        a = _attributes(m[1])
+        namespace, _, tag = a.get("name", "").partition(":")
+        dates = contexts.get(a.get("contextRef"))
+        if (
+            namespace != "us-gaap"
+            or not dates
+            or not any(tag in names for names in TAGS.values())
+        ):
+            continue
+        shown = re.sub(r"<[^>]*>", "", m[2]).replace(",", "").strip()
+        if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", shown):
+            continue  # a dash or words: leave it missing rather than guess
+        value = _number(f"{shown}e{int(a.get('scale') or 0)}")
+        fact = dict(
+            taxonomy="us-gaap",
+            concept=tag,
+            unit=units.get(a.get("unitRef")),
+            end=dates.get("endDate") or dates.get("instant"),
+            val=-value if a.get("sign") == "-" else value,
+        )
+        if "startDate" in dates:
+            fact["start"] = dates["startDate"]
+        if fact not in facts:
+            facts.append(fact)
+    year = labels.get("dei:DocumentFiscalYearFocus", "")
+    period = labels.get("dei:DocumentFiscalPeriodFocus", "")
+    if not facts or not re.fullmatch(r"\d{4}", year) or not period:
+        return None
+    return int(year), period, facts
+
+
 class _Blocks(HTMLParser):
     blocks = {"div", "p", "br", "tr", "h1", "h2", "h3", "h4", "li"}
     hidden = {"script", "style", "ix:hidden", "ix:header", "head"}

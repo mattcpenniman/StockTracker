@@ -88,6 +88,7 @@ TAGS = dict(
         "Revenues",  # the total; contract revenue can be only a part of it
         "RevenuesNetOfInterestExpense",  # banks
         "RevenueFromContractWithCustomerExcludingAssessedTax",
+        "RevenueFromContractWithCustomerIncludingAssessedTax",
         "SalesRevenueNet",
     ],
     income=["NetIncomeLoss"],
@@ -315,6 +316,14 @@ def evidence(ticker, source, cutoff):
     result["insider_activity"] = [t for group in insiders.values() for t in group]
     if history:
         latest = max(history, key=lambda h: (h["end"], utc(h["accepted_at"])))
+        if any(
+            d["form"] in ("10-K", "10-Q")
+            and not d.get("facts")
+            and utc(d["accepted_at"]) > utc(latest["accepted_at"])
+            for d in docs.values()
+        ):
+            # The figures below are real but not the newest report.
+            result["reasons"]["fundamentals"] = "newer_report_without_facts"
         values = latest["metrics"].copy()
         result["fundamentals"] = values
         result["basis"] = latest["accession"]
