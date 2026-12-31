@@ -130,7 +130,17 @@ def features(rows, spy):
     return values, reasons
 
 
-def build(root, request):
+def attached(folder, ticker, source):
+    """Add a research.collect source for this symbol, when one was collected."""
+    path = folder / (ticker + ".json") if folder else None
+    if path is None or not path.exists():
+        return source
+    if source.get("sec"):
+        raise ValueError("two SEC sources")
+    return dict(source, sec=json.loads(path.read_bytes()))
+
+
+def build(root, request, sec_root=None):
     start = time.monotonic()
     now = datetime.now(timezone.utc).isoformat()
     cutoff = utc(request["cutoff"])
@@ -157,8 +167,10 @@ def build(root, request):
     old = verify(root, previous)["files"] if previous else {}
     changed = 0
     records = []
+    rejected = {}
     for ticker, source in sources.items():
         symbol(ticker)
+        source = attached(sec_root, ticker, source)
         revision = sha(encode([meta, source]))
         if ticker in old:
             cached = json.loads((root / previous / (ticker + ".json")).read_bytes())
@@ -167,7 +179,13 @@ def build(root, request):
                 continue
         rows = contiguous(source, days, cutoff)
         metrics, reasons = features(rows, spy)
-        sec = evidence(ticker, source.get("sec"), cutoff)
+        try:
+            sec = evidence(ticker, source.get("sec"), cutoff)
+        except ValueError as exc:
+            # One issuer's bad filing must not block every other symbol.
+            rejected[ticker] = str(exc)
+            sec = evidence(ticker, None, cutoff)
+            sec["reasons"]["sec"] = "rejected"
         records.append(
             dict(
                 schema_version=1,
@@ -200,5 +218,6 @@ def build(root, request):
         seconds=time.monotonic() - start,
         covered=sum(bool(r["provenance"]["continuous_sessions"]) for r in records),
         requested=len(records),
+        sec_rejected=rejected,
         bytes=sum(p.stat().st_size for p in (root / version).iterdir()),
     )
