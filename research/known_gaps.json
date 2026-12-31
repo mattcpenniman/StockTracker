@@ -1,0 +1,9 @@
+{
+  "AES": {"kind": "ended", "last_session": "2026-12-01", "cause": "cash merger, effective 2026-12-02", "source": "provider corporate actions, AlpacaHarness docs/research/mcp-2890-list-review.md", "checked": "2026-12-31"},
+  "KVUE": {"kind": "ended", "last_session": "2026-10-30", "cause": "merged into KMB, effective 2026-11-02", "source": "provider corporate actions, AlpacaHarness docs/research/mcp-2890-list-review.md", "checked": "2026-12-31"},
+  "PSKY": {"kind": "ended", "last_session": "2026-10-05", "cause": "renamed SKYD, effective 2026-10-06", "successor": "SKYD", "source": "provider corporate actions, AlpacaHarness docs/research/mcp-2890-list-review.md", "checked": "2026-12-31"},
+  "TECH": {"kind": "ended", "last_session": "2026-12-02", "cause": "cash merger, effective 2026-12-02", "source": "provider corporate actions, AlpacaHarness docs/research/mcp-2890-list-review.md", "checked": "2026-12-31"},
+  "WBD": {"kind": "ended", "last_session": "2026-10-05", "cause": "cash merger, effective 2026-10-06", "source": "provider corporate actions, AlpacaHarness docs/research/mcp-2890-list-review.md", "checked": "2026-12-31"},
+  "FDXF": {"kind": "started", "first_session": "2026-06-01", "cause": "new listing: FedEx Freight Holding Company separated from FedEx", "source": "SEC CIK 0002082247, Form 10-12B 2026-01-16, exchange certification 2026-05-07", "checked": "2026-12-31"},
+  "HONA": {"kind": "started", "first_session": "2026-06-15", "cause": "new listing: Honeywell Aerospace separated from Honeywell", "source": "SEC CIK 0002089271, Form 10-12B 2026-03-03, exchange certification 2026-06-09", "checked": "2026-12-31"}
+}
