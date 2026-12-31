@@ -15,6 +15,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .actions import load
 from .daily import CLOSE, build, valid
 from .store import activate, atomic, encode, require_private, sha, symbol, utc, verify
 
@@ -65,6 +66,10 @@ def newest_sec(folder):
         for row in [*data.get("mappings", []), *data.get("documents", [])]:
             seen.append(utc(row["observed_at"]))
     return max(seen, default="")
+
+
+def newest_action(folder):
+    return max((r["observed_at"] for r in load(folder)), default="") if folder else ""
 
 
 def stored(history, wanted, session):
@@ -167,10 +172,13 @@ def pin(root):
     return path.read_text().strip() if path.exists() else None
 
 
-def publish_close(root, history, receipt_path, symbols, sec=None, now=None):
+def publish_close(
+    root, history, receipt_path, symbols, sec=None, now=None, actions=None
+):
     require_private(root)
-    if sec:
-        require_private(sec)
+    for folder in (sec, actions):
+        if folder:
+            require_private(folder)
     with (root / ".writer.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -185,7 +193,7 @@ def publish_close(root, history, receipt_path, symbols, sec=None, now=None):
             entry["session"] = session
             data, seen = receipt(receipt_path, session, now)
             wanted = names(symbols)
-            cutoff = max(seen, newest_sec(sec))
+            cutoff = max(seen, newest_sec(sec), newest_action(actions))
             entry.update(
                 receipt=sha(receipt_path.read_bytes()),
                 collected_at=seen,
@@ -206,12 +214,13 @@ def publish_close(root, history, receipt_path, symbols, sec=None, now=None):
             if not entry["coverage"]["latest"]:
                 raise Refused("no symbol has the expected session")
             result = build(
-                root, dict(session=session, cutoff=cutoff, symbols=sources), sec
+                root, dict(session=session, cutoff=cutoff, symbols=sources), sec, actions
             )
             entry.update(
                 version=result["version"],
                 changed=result["changed"],
                 sec_rejected=result["sec_rejected"],
+                price_breaks=result["price_breaks"],
                 bytes=result["bytes"],
                 readback=readback(root, result["version"], session),
                 state="published" if result["version"] != before else "unchanged",
@@ -253,6 +262,7 @@ def main():
     for name in ("history", "receipt", "symbols"):
         publish.add_argument("--" + name, type=Path, required=True)
     publish.add_argument("--sec", type=Path)
+    publish.add_argument("--actions", type=Path)
     back = commands.add_parser("rollback")
     back.add_argument("version")
     log = commands.add_parser("runs")
@@ -262,7 +272,9 @@ def main():
     a = parser.parse_args()
     if a.command == "publish":
         try:
-            result = publish_close(a.root, a.history, a.receipt, a.symbols, a.sec)
+            result = publish_close(
+                a.root, a.history, a.receipt, a.symbols, a.sec, actions=a.actions
+            )
         except Refused as exc:
             parser.exit(3, f"refused: {exc}\n")
     elif a.command == "rollback":

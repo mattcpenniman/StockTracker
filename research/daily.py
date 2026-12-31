@@ -7,6 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .actions import boundaries, covered, load
 from .sec import evidence
 from .store import encode, publish, sha, symbol, utc, verify
 
@@ -38,6 +39,41 @@ def valid(row):
         and row["adjustment"] == "raw"
         and utc(row["observed_at"]) >= CLOSE[row["session"]]
     )
+
+
+# Raw prices jump by a whole ratio on a split. These bounds match the Harness
+# discontinuity check: a 40% close-to-close move, and an open within 5% of the ratio.
+JUMP = 0.40
+TOLERANCE = 0.05
+RATIOS = [r for n in range(2, 51) for r in (n, 1 / n)]
+
+
+def split_like(before, row):
+    """The simple split ratio this overnight jump matches, or None. Not proof of a split."""
+    if abs(row["c"] / before["c"] - 1) < JUMP:
+        return None
+    move = row["o"] / before["c"]
+    ratio = min(RATIOS, key=lambda r: abs(move / r - 1))
+    return ratio if abs(move / ratio - 1) <= TOLERANCE else None
+
+
+def breaks(rows, clear=()):
+    """Jumps no action record explains. `split_like` ones end the window; others are listed."""
+    found = []
+    for before, row in zip(rows, rows[1:]):
+        move = row["c"] / before["c"] - 1
+        if abs(move) < JUMP or row["session"] in clear:
+            continue
+        ratio = split_like(before, row)
+        found.append(
+            dict(
+                session=row["session"],
+                close_change_pct=move * 100,
+                ratio=ratio,
+                kind="split_like" if ratio else "unexplained",
+            )
+        )
+    return found
 
 
 def contiguous(source, days, cutoff):
@@ -130,6 +166,28 @@ def features(rows, spy):
     return values, reasons
 
 
+def usable(source, days, cutoff):
+    """Continuous rows, also cut at a split-sized jump that no source accounts for."""
+    rows = contiguous(source, days, cutoff)
+    jumps = breaks(rows, source.get("split_checked", ()))
+    cuts = [j["session"] for j in jumps if j["kind"] == "split_like"]
+    return [r for r in rows if not cuts or r["session"] >= cuts[-1]], jumps
+
+
+def with_actions(receipts, ticker, source, days, cutoff):
+    """Add recorded actions, and the sessions where a source says there was no split."""
+    if receipts is None:
+        return source
+    if source.get("actions"):
+        raise ValueError("two action sources")
+    checked = [d for d in days if covered(receipts, ticker, "split", [d], cutoff) == "covered"]
+    # An action can fall on a day the exchange is closed; it applies from the next session.
+    known = [dict(b, session=next((d for d in days if d >= b["session"]), None))
+             for b in boundaries(receipts, ticker, cutoff)
+             if days[0] <= b["session"] <= days[-1]]
+    return dict(source, actions=known, split_checked=checked)
+
+
 def attached(folder, ticker, source):
     """Add a research.collect source for this symbol, when one was collected."""
     path = folder / (ticker + ".json") if folder else None
@@ -140,7 +198,7 @@ def attached(folder, ticker, source):
     return dict(source, sec=json.loads(path.read_bytes()))
 
 
-def build(root, request, sec_root=None):
+def build(root, request, sec_root=None, actions_root=None):
     start = time.monotonic()
     now = datetime.now(timezone.utc).isoformat()
     cutoff = utc(request["cutoff"])
@@ -149,10 +207,14 @@ def build(root, request, sec_root=None):
         raise ValueError("invalid close cutoff")
     days = [d for d in CLOSE if d <= day][-200:]
     sources = request["symbols"]
+    receipts = load(actions_root) if actions_root else None
+    sources = {
+        s: with_actions(receipts, s, source, days, cutoff) for s, source in sources.items()
+    }
     benchmark = sources.get("SPY", {"bars": [], "actions": []})
     if not 1 <= len(sources) <= 600:
         raise ValueError("symbol limit")
-    spy = contiguous(benchmark, days, cutoff)
+    spy, _ = usable(benchmark, days, cutoff)
     meta = dict(
         schema_version=1,
         calendar=sha(CALENDAR.read_bytes()),
@@ -160,6 +222,7 @@ def build(root, request, sec_root=None):
         adjustment="raw",
         session=day,
         cutoff=cutoff,
+        continuity="split-like-1",
         benchmark_revision=sha(encode(benchmark)),
     )
     current = root / "CURRENT"
@@ -177,7 +240,7 @@ def build(root, request, sec_root=None):
             if cached["provenance"]["revision"] == revision:
                 records.append(cached)
                 continue
-        rows = contiguous(source, days, cutoff)
+        rows, jumps = usable(source, days, cutoff)
         metrics, reasons = features(rows, spy)
         try:
             sec = evidence(ticker, source.get("sec"), cutoff)
@@ -199,6 +262,8 @@ def build(root, request, sec_root=None):
                     revision=revision,
                     computed_at=now,
                     continuous_sessions=len(rows),
+                    price_breaks=jumps,
+                    split_source="recorded" if "split_checked" in source else "none",
                     available_at=max(
                         (utc(r["observed_at"]) for r in rows + spy), default=None
                     ),
@@ -219,5 +284,10 @@ def build(root, request, sec_root=None):
         covered=sum(bool(r["provenance"]["continuous_sessions"]) for r in records),
         requested=len(records),
         sec_rejected=rejected,
+        price_breaks={
+            r["symbol"]: r["provenance"]["price_breaks"]
+            for r in records
+            if r["provenance"]["price_breaks"]
+        },
         bytes=sum(p.stat().st_size for p in (root / version).iterdir()),
     )
