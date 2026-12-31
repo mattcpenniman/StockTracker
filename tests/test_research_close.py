@@ -61,12 +61,13 @@ class Close(unittest.TestCase):
         )
         (self.dir / "receipt").write_text(json.dumps(data | changes))
 
-    def publish(self, now=NOW):
+    def publish(self, now=NOW, sec=None):
         return close.publish_close(
             self.root,
             self.dir / "history.sqlite",
             self.dir / "receipt",
             self.dir / "names",
+            sec,
             now=now,
         )
 
@@ -131,6 +132,31 @@ class Close(unittest.TestCase):
             self.publish(datetime.fromisoformat(CLOSE[DAYS[-1]]) + timedelta(hours=1))
         self.assertEqual(self.pinned(), good)
         self.assertEqual(close.runs(self.root)[-1]["state"], "refused")
+
+    def test_expired_sec_matches_keep_last_good(self):
+        good = self.publish()["version"]
+        sec = self.dir / "sec"
+        sec.mkdir(mode=0o700)
+        day = datetime.fromisoformat(SEEN).date()
+
+        def write(ends):
+            for i, end in enumerate(ends):
+                match = dict(symbol=f"S{i}", cik="1", verified=True)
+                match.update(start=str(day - timedelta(days=7)), end=str(end))
+                match["observed_at"] = SEEN
+                (sec / f"S{i}.json").write_text(
+                    json.dumps(dict(mappings=[match], documents=[]))
+                )
+
+        old = day - timedelta(days=1)
+        write([old] * 2 + [day] * 8)
+        with self.assertRaisesRegex(close.Refused, "expired for 2 of 10"):
+            self.publish(sec=sec)
+        self.assertEqual(self.pinned(), good)
+        self.assertEqual(close.runs(self.root)[-1]["state"], "refused")
+        # One bad company must not stop the rest; the last valid day still counts.
+        write([old] + [day] * 9)
+        self.assertIn(self.publish(sec=sec)["state"], ("published", "unchanged"))
 
     def test_before_cutoff_expects_previous_session(self):
         closed = datetime.fromisoformat(CLOSE[LAST])

@@ -68,6 +68,18 @@ def newest_sec(folder):
     return max(seen, default="")
 
 
+def expired_matches(folder, cutoff):
+    """Companies whose verified ticker/CIK match does not cover the cutoff date."""
+    late = total = 0
+    for path in folder.glob("*.json") if folder else ():
+        total += 1
+        late += not any(
+            m["verified"] is True and m["start"] <= cutoff[:10] <= m["end"]
+            for m in json.loads(path.read_bytes()).get("mappings", [])
+        )
+    return late, total
+
+
 def newest_action(folder):
     return max((r["observed_at"] for r in load(folder)), default="") if folder else ""
 
@@ -194,6 +206,10 @@ def publish_close(
             data, seen = receipt(receipt_path, session, now)
             wanted = names(symbols)
             cutoff = max(seen, newest_sec(sec), newest_action(actions))
+            late, total = expired_matches(sec, cutoff)
+            if late * 10 > total:
+                # Publishing would drop the SEC data of these companies without an error.
+                raise Refused(f"SEC company matches expired for {late} of {total}")
             entry.update(
                 receipt=sha(receipt_path.read_bytes()),
                 collected_at=seen,

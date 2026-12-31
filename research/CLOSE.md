@@ -49,20 +49,24 @@ account, copies only that generation, verifies it and then switches. It refuses 
 run on .80 failed. The pin arrives over the same authenticated connection as the files, so it
 detects damage in transit, not a compromised .80.
 
-## Schedule: proposed, not installed
+## Schedule (approved by the owner on 2026-12-31)
 
-Both lines need the owner's approval. .80 runs on UTC, .79 on Eastern.
+.80 runs on UTC, .79 on Eastern. CODE is the installed copy of this repository.
 
 ```
 # .80, after the 16:16 Eastern collection
-40 20,21 * * 1-5 test "$(TZ=America/New_York date +\%H)" = 16 && cd "$HOME/stocktracker-research/CODE" && python3 -m research.close publish ... >>../close.log 2>&1
+40 20,21 * * 1-5 test "$(TZ=America/New_York date +\%H)" = 16 && /usr/bin/timeout 540 bash CODE/research/publish_close.sh >>$HOME/stocktracker-research/close.log 2>&1
 # .79
 50 16 * * 1-5 /usr/bin/timeout 300 bash CODE/research/pull_close.sh "$HOME/Documents/AlpacaHarness/data/context/research" >>$HOME/market-history/close.log 2>&1
 ```
 
-On holidays the run repeats the last session and reports `unchanged`. To stop, remove the two
-lines. The SEC part does not refresh itself; a ticker/CIK match expires 7 days after its last
-check, so run `research.collect` at least weekly or SEC data will show as rejected.
+On holidays the run repeats the last session. To stop, remove the two lines. Nothing alerts when
+a run fails: read the two `close.log` files or `python3 -m research.close runs`.
+
+**SEC data does not refresh itself.** A ticker/CIK match expires 7 days after its last check.
+When more than a tenth have expired, publication is refused and the last good export stays, since
+a new one would lose those companies' SEC data. Run `research.collect` at least weekly; that is
+a network collection and needs its own approval.
 
 ## Measured on the 2026-12-30 close
 
