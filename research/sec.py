@@ -86,6 +86,7 @@ class Client:
 TAGS = dict(
     revenue=[
         "Revenues",  # the total; contract revenue can be only a part of it
+        "RevenuesNetOfInterestExpense",  # banks
         "RevenueFromContractWithCustomerExcludingAssessedTax",
         "SalesRevenueNet",
     ],
@@ -184,6 +185,8 @@ def transactions(doc, meta):
         "A": "grant",
         "M": "exercise",
         "F": "tax_withholding",
+        "G": "gift",
+        "C": "conversion",
     }
     for i, t in enumerate(doc["transactions"]):
         yield dict(
@@ -353,6 +356,8 @@ def evidence(ticker, source, cutoff):
             states = {families[n]["status"] for n in names}
             if "partial" in states:
                 result["reasons"][key] = "partial_collection"
+            elif "short_history" in states:
+                result["reasons"][key] = "short_history"
             elif not result[key]:
                 result["reasons"][key] = "none_in_window"
     return result

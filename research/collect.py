@@ -30,6 +30,15 @@ FAMILIES = dict(
 )
 MAPPING_DAYS = 7  # a ticker/CIK check expires unless a later run repeats it
 
+CONTACT = Path("~/.config/stocktracker/sec-user-agent")  # private, never committed
+
+
+def contact():
+    """The owner's stored SEC contact; SEC_USER_AGENT overrides it."""
+    path = CONTACT.expanduser()
+    stored = path.read_text().strip() if path.is_file() else ""
+    return os.environ.get("SEC_USER_AGENT") or stored
+
 
 class Budget(Exception):
     pass
@@ -387,6 +396,13 @@ def normalize(archive, ticker, cutoff):
             coverage[family]["status"] = "none_in_window"
         else:
             coverage[family]["status"] = "complete"
+        # A new registrant (listing or holding-company change) has no older filings
+        # under this CIK; say so instead of calling the window complete.
+        first = min((f["filingDate"] for f in filings), default=today.isoformat())
+        if first > group["since"]:
+            coverage[family]["history_starts"] = first
+            if coverage[family]["status"] == "complete":
+                coverage[family]["status"] = "short_history"
     source = dict(
         mappings=[
             dict(
@@ -427,9 +443,9 @@ def main(argv=None):
         archive = Archive(a.root)
         if a.operation == "fetch":
             try:
-                client = Client(os.environ.get("SEC_USER_AGENT", ""))
+                client = Client(contact())
             except ValueError:
-                parser.error('set SEC_USER_AGENT to "Name contact@domain"')
+                parser.error(f'store "Name contact@domain" in {CONTACT}')
             result = fetch(archive, client, tickers, a.max_requests)
             print(json.dumps(result))
             return 1 if result["stopped"] else 0
