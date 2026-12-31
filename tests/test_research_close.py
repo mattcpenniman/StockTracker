@@ -133,30 +133,25 @@ class Close(unittest.TestCase):
         self.assertEqual(self.pinned(), good)
         self.assertEqual(close.runs(self.root)[-1]["state"], "refused")
 
-    def test_expired_sec_matches_keep_last_good(self):
-        good = self.publish()["version"]
+    def test_expired_sec_matches_are_counted_not_refused(self):
         sec = self.dir / "sec"
         sec.mkdir(mode=0o700)
         day = datetime.fromisoformat(SEEN).date()
-
-        def write(ends):
-            for i, end in enumerate(ends):
-                match = dict(symbol=f"S{i}", cik="1", verified=True)
-                match.update(start=str(day - timedelta(days=7)), end=str(end))
-                match["observed_at"] = SEEN
-                (sec / f"S{i}.json").write_text(
-                    json.dumps(dict(mappings=[match], documents=[]))
-                )
-
-        old = day - timedelta(days=1)
-        write([old] * 2 + [day] * 8)
-        with self.assertRaisesRegex(close.Refused, "expired for 2 of 10"):
-            self.publish(sec=sec)
-        self.assertEqual(self.pinned(), good)
-        self.assertEqual(close.runs(self.root)[-1]["state"], "refused")
-        # One bad company must not stop the rest; the last valid day still counts.
-        write([old] + [day] * 9)
-        self.assertIn(self.publish(sec=sec)["state"], ("published", "unchanged"))
+        for name, left in dict(AAA=-1, WBD=0).items():
+            match = dict(symbol=name, cik="1", verified=True, observed_at=SEEN)
+            match.update(start=str(day - timedelta(days=7)), end=str(day + timedelta(left)))
+            (sec / f"{name}.json").write_text(json.dumps(dict(mappings=[match], documents=[])))
+        run = self.publish(sec=sec)
+        self.assertEqual(run["state"], "published")
+        self.assertEqual(run["sec_matches"], dict(total=2, expired=1))
+        self.assertEqual(run["sec_rejected"], {})
+        ends = {
+            name: json.loads((self.root / run["version"] / f"{name}.json").read_bytes())[
+                "provenance"
+            ].get("sec_match_expired")
+            for name in ("AAA", "WBD", "SPY")
+        }
+        self.assertEqual(ends, dict(AAA=str(day - timedelta(days=1)), WBD=None, SPY=None))
 
     def test_before_cutoff_expects_previous_session(self):
         closed = datetime.fromisoformat(CLOSE[LAST])

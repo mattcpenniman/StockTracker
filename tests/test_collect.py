@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from research import collect
 from research.collect import Archive, facts_url, fetch, filing_url, normalize
-from research.daily import CLOSE, build
+from research.daily import CLOSE, build, still_matched
 from research.sec import Client, evidence
 
 NOW = datetime.now(timezone.utc)
@@ -385,6 +385,36 @@ class Collect(unittest.TestCase):
             self.assertEqual(
                 self.result()[1]["fundamentals"]["revenue"], expected, tags
             )
+
+    def test_saved_filings_survive_an_expired_match(self):
+        self.fetch()
+        source = self.result()[0]
+        cutoff = datetime.now(timezone.utc).isoformat()
+        today = cutoff[:10]
+        match = source["mappings"][0]
+        past = dict(match, start=ago(30), end=ago(20))
+        with self.assertRaisesRegex(ValueError, "CIK"):
+            evidence("GEN", dict(source, mappings=[past]), cutoff)
+        kept, expired = still_matched("GEN", dict(source, mappings=[past]), cutoff)
+        self.assertEqual(expired, ago(20))
+        self.assertEqual(kept["mappings"][0]["end"], today)
+        found = evidence("GEN", kept, cutoff)
+        self.assertEqual(found["fundamentals"]["revenue"], 1100)
+        # The SEC check keeps its own date, so readers can see how old the data is.
+        self.assertEqual(found["sec_coverage"], source["coverage"])
+        # A valid match is untouched; an unsafe one still gives nothing.
+        self.assertEqual(still_matched("GEN", source, cutoff), (source, None))
+        for bad in (
+            [past, dict(past, cik="0000000009", end=ago(25))],
+            [dict(past, verified=False)],
+            [dict(past, symbol="OLD")],
+            [dict(past, observed_at="2999-01-01T00:00:00+00:00")],
+            [],
+        ):
+            other = dict(source, mappings=bad)
+            self.assertEqual(still_matched("GEN", other, cutoff), (other, None))
+            with self.assertRaises(ValueError):
+                evidence("GEN", other, cutoff)
 
     def test_daily_and_harness(self):
         self.fetch()

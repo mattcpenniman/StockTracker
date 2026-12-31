@@ -207,9 +207,6 @@ def publish_close(
             wanted = names(symbols)
             cutoff = max(seen, newest_sec(sec), newest_action(actions))
             late, total = expired_matches(sec, cutoff)
-            if late * 10 > total:
-                # Publishing would drop the SEC data of these companies without an error.
-                raise Refused(f"SEC company matches expired for {late} of {total}")
             entry.update(
                 receipt=sha(receipt_path.read_bytes()),
                 collected_at=seen,
@@ -221,6 +218,7 @@ def publish_close(
                     / 60
                 ),
                 cutoff=cutoff,
+                sec_matches=dict(total=total, expired=late),
                 not_collected=sorted(set(wanted) - set(data["symbols"])),
             )
             sources = stored(history, wanted, session)
