@@ -15,11 +15,15 @@ parser.add_argument("input", help="JSON filename or pinned generation digest")
 parser.add_argument("--root", type=Path)
 parser.add_argument("--destination", type=Path, help="private local replica root")
 parser.add_argument("--sec", type=Path, help="private research.collect output (daily)")
+parser.add_argument("--actions", type=Path, help="private research.actions folder (daily)")
 a = parser.parse_args()
 if a.sec and a.operation != "daily":
     parser.error("--sec only applies to daily")
-if a.sec:
-    require_private(a.sec)
+if a.actions and a.operation != "daily":
+    parser.error("--actions only applies to daily")
+for folder in (a.sec, a.actions):
+    if folder:
+        require_private(folder)
 if a.operation != "inventory" and not (a.root and a.root.is_dir()):
     parser.error("existing private --root required")
 if a.operation != "inventory":
@@ -38,7 +42,7 @@ else:
         parser.error("split inputs into smaller plans")
     data = json.loads(path.read_bytes())
     if a.operation == "daily":
-        result = build(a.root, data, a.sec)
+        result = build(a.root, data, a.sec, a.actions)
     else:
         result = inventory(data) if a.operation == "inventory" else resume(a.root, data)
 print(json.dumps(result))
