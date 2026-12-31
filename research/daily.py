@@ -198,6 +198,28 @@ def attached(folder, ticker, source):
     return dict(source, sec=json.loads(path.read_bytes()))
 
 
+def still_matched(ticker, source, cutoff):
+    """Keep saved SEC data usable after its ticker/CIK check expires.
+
+    Returns the source and the date the check ran out, or None while it is valid. Only a ticker
+    that was ever matched to one company is kept; nothing is re-checked and no date is changed.
+    """
+    seen = [
+        m
+        for m in (source or {}).get("mappings", [])
+        if m["symbol"] == ticker
+        and m["verified"] is True
+        and m["start"] <= cutoff[:10]
+        and utc(m["observed_at"]) <= cutoff
+    ]
+    if not seen or len({m["cik"] for m in seen}) != 1:
+        return source, None
+    last = max(seen, key=lambda m: m["end"])
+    if cutoff[:10] <= last["end"]:
+        return source, None
+    return dict(source, mappings=[dict(last, end=cutoff[:10])]), last["end"]
+
+
 def build(root, request, sec_root=None, actions_root=None):
     start = time.monotonic()
     now = datetime.now(timezone.utc).isoformat()
@@ -242,8 +264,10 @@ def build(root, request, sec_root=None, actions_root=None):
                 continue
         rows, jumps = usable(source, days, cutoff)
         metrics, reasons = features(rows, spy)
+        expired = None
         try:
-            sec = evidence(ticker, source.get("sec"), cutoff)
+            saved, expired = still_matched(ticker, source.get("sec"), cutoff)
+            sec = evidence(ticker, saved, cutoff)
         except ValueError as exc:
             # One issuer's bad filing must not block every other symbol.
             rejected[ticker] = str(exc)
@@ -263,6 +287,7 @@ def build(root, request, sec_root=None, actions_root=None):
                     computed_at=now,
                     continuous_sessions=len(rows),
                     price_breaks=jumps,
+                    **(dict(sec_match_expired=expired) if expired else {}),
                     split_source="recorded" if "split_checked" in source else "none",
                     available_at=max(
                         (utc(r["observed_at"]) for r in rows + spy), default=None

@@ -63,10 +63,12 @@ detects damage in transit, not a compromised .80.
 On holidays the run repeats the last session. To stop, remove the two lines. Nothing alerts when
 a run fails: read the two `close.log` files or `python3 -m research.close runs`.
 
-**SEC data does not refresh itself.** A ticker/CIK match expires 7 days after its last check.
-When more than a tenth have expired, publication is refused and the last good export stays, since
-a new one would lose those companies' SEC data. Run `research.collect` at least weekly; that is
-a network collection and needs its own approval.
+**SEC data does not refresh itself, and does not have to (VEC-2950).** A ticker/CIK match is
+checked at collection and lasts 7 days. After that the export keeps the saved SEC data with its
+original dates: `sec_coverage.observed_at` is when the SEC was last asked, and
+`provenance.sec_match_expired` is the day the match ran out. `runs.jsonl` counts them under
+`sec_matches`. A ticker that was ever matched to two companies is still rejected. Newer filings
+arrive when someone updates that company on the site, or after a new `research.collect` run.
 
 ## Measured on the 2026-12-30 close
 
