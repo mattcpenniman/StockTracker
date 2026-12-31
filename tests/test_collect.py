@@ -236,6 +236,55 @@ class Collect(unittest.TestCase):
         self.assertEqual(out["fundamentals"]["revenue"], 1100)
         self.assertIsNone(out["fundamentals"]["growth_pct"])
 
+    def test_report_missing_from_company_facts(self):
+        start, end = ago(65 + 89), ago(65)
+
+        def context(name, cik, extra=""):
+            return (
+                f'<xbrli:context id="{name}"><xbrli:entity><xbrli:identifier scheme="x">{cik:010}'
+                f"</xbrli:identifier>{extra}</xbrli:entity><xbrli:period><xbrli:startDate>{start}"
+                f"</xbrli:startDate><xbrli:endDate>{end}</xbrli:endDate></xbrli:period></xbrli:context>"
+            )
+
+        def tag(name, context, value, extra=""):
+            return (
+                f'<ix:nonFraction unitRef="u" contextRef="{context}" name="us-gaap:{name}" '
+                f'scale="6"{extra}>{value}</ix:nonFraction>'
+            )
+
+        tags = (
+            context("all", CIK)
+            + context(
+                "part",
+                CIK,
+                "<xbrldi:explicitMember>a:SomeMember</xbrldi:explicitMember>",
+            )
+            + context("other", 99)
+            + '<xbrli:unit id="u"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>'
+            + '<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="all">2026</ix:nonNumeric>'
+            + '<ix:nonNumeric name="dei:DocumentFiscalPeriodFocus" contextRef="all">Q2</ix:nonNumeric>'
+            + tag("Revenues", "all", "1,<b>100</b>.5")
+            + tag("Revenues", "part", "7")
+            + tag("Revenues", "other", "8")
+            + tag("NetIncomeLoss", "all", "12", ' sign="-"')
+        )
+        self.site.facts["Revenues"].pop()
+        self.fetch()
+        out = self.result()[1]
+        self.assertEqual(out["reasons"]["fundamentals"], "newer_report_without_facts")
+        self.assertEqual(out["fundamentals"]["revenue"], 1000)
+        url = filing_url(CIK, self.site.filings[1])
+        self.site.pages[url] += tags.encode()
+        Archive(self.root).add(url, self.site.pages[url], NOW.isoformat())
+        source, out = self.result()
+        self.assertEqual(out["fundamentals"]["revenue"], 1100500000)
+        self.assertEqual(out["fundamentals"]["income"], -12000000)
+        self.assertNotIn("fundamentals", out["reasons"])
+        self.assertEqual(
+            source["coverage"]["families"]["periodic"]["facts_from_filing"],
+            [out["basis"]],
+        )
+
     def test_other_issuer_only_is_complete(self):
         self.site.filings.pop()
         self.site.add(filing(11, "4", 5, "b.xml"), form4(cik=99))

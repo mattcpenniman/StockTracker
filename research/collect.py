@@ -15,7 +15,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .edgar import _Blocks, _text, document
+from .edgar import _Blocks, _text, document, inline_facts
 from .sec import Client, evidence
 from .store import atomic, encode, require_private, sha, symbol, utc
 
@@ -335,7 +335,7 @@ def normalize(archive, ticker, cutoff):
     parsed_facts = json.loads(facts[0]) if facts else None
     documents, coverage, originals = [], {}, []
     for family, group in select(filings, today).items():
-        skipped, used, no_facts = {}, 0, []
+        skipped, used, no_facts, from_filing = {}, 0, [], []
         # Oldest first, so an amended Form 4 is read after its original.
         for filing in reversed(group["filings"]):
             accession, form = filing["accessionNumber"], filing["form"]
@@ -378,7 +378,15 @@ def normalize(archive, ticker, cutoff):
                         sections=item_sections(form, receipt[0]),
                     )
                     if family == "periodic" and "fy" not in meta:
-                        no_facts.append(accession)
+                        tagged = inline_facts(receipt[0], meta)
+                        if tagged:
+                            fy, fp, found = tagged
+                            doc.update(
+                                end=filing["reportDate"], fy=fy, fp=fp, facts=found
+                            )
+                            from_filing.append(accession)
+                        else:
+                            no_facts.append(accession)
                 documents.append(doc)
                 used += 1
             except (ValueError, KeyError, TypeError) as exc:
@@ -388,6 +396,7 @@ def normalize(archive, ticker, cutoff):
         )
         if family == "periodic":
             coverage[family]["without_facts"] = no_facts
+            coverage[family]["facts_from_filing"] = from_filing
         benign = ("no supported transactions", "ownership issuer")
         failures = [r for r in skipped.values() if r not in benign]
         if not complete or failures or group["listed"] > len(group["filings"]):
