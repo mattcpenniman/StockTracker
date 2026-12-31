@@ -15,7 +15,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from .edgar import _Blocks, _text, document, inline_facts
+from .edgar import _Blocks, _text, document, inline_facts, segment_total
 from .sec import Client, evidence
 from .store import atomic, encode, require_private, sha, symbol, utc
 
@@ -387,6 +387,8 @@ def normalize(archive, ticker, cutoff):
                             from_filing.append(accession)
                         else:
                             no_facts.append(accession)
+                    if doc.get("facts") and segment_total(receipt[0], doc):
+                        doc["segment_total"] = True
                 documents.append(doc)
                 used += 1
             except (ValueError, KeyError, TypeError) as exc:
